@@ -47,7 +47,7 @@ describe('Process Handler', () => {
 
       const result = await isProcessRunning();
       expect(result).toBe(true);
-      expect(mockFindProcess).toHaveBeenCalledWith('name', 'Antigravity', true);
+      expect(mockFindProcess).toHaveBeenCalledWith('name', 'Antigravity', false);
     });
 
     it('should return false when only helper processes are found', async () => {
