@@ -28,7 +28,7 @@ try {
     const config = JSON.parse(content);
     sentryEnabled = config.error_reporting_enabled === true;
   }
-} catch (e) {
+} catch {
   // console.error('Preload: Failed to read config', e);
 }
 

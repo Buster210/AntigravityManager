@@ -258,7 +258,7 @@ export async function closeAntigravity(): Promise<void> {
                 encoding: 'utf-8',
                 maxBuffer: 1024 * 1024 * 10,
               });
-            } catch (innerE) {
+            } catch {
               // Both failed, throw original or log? Throwing lets the outer catch handle it (returning empty list)
               throw e;
             }

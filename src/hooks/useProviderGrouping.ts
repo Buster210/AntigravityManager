@@ -22,7 +22,10 @@ export function useProviderGrouping(): UseProviderGroupingResult {
   const [collapsedAccounts, setCollapsedAccounts] = useState<string[]>([]);
 
   const enabled = config?.provider_groupings_enabled ?? false;
-  const visibilitySettings = config?.model_visibility ?? {};
+  const visibilitySettings = useMemo(
+    () => config?.model_visibility ?? {},
+    [config?.model_visibility],
+  );
 
   const getAccountStats = useCallback(
     (account: CloudAccount): AccountStats => {

@@ -71,7 +71,7 @@ export async function getNestServerStatus(): Promise<{
     try {
       const tokenManager = app.get(TokenManagerService);
       activeAccounts = tokenManager.getAccountCount();
-    } catch (e) {
+    } catch {
       // TokenManager might not be available
     }
   }

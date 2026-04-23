@@ -261,7 +261,7 @@ function createWindow({ startHidden }: { startHidden: boolean }) {
             logger.info(`createWindow: Vite server ready after ${i * delay}ms`);
             return true;
           }
-        } catch (e) {
+        } catch {
           // Server not ready yet
         }
         await new Promise((resolve) => setTimeout(resolve, delay));
@@ -338,7 +338,7 @@ app.on('before-quit', () => {
   logger.info('App before-quit event triggered - isQuitting set to true');
 });
 
-app.on('will-quit', (event) => {
+app.on('will-quit', (_event) => {
   logger.info('App will quit event triggered');
   try {
     destroyTray();
@@ -381,7 +381,7 @@ async function setupORPC() {
         const data = msgEvent.data;
 
         logPacket(data);
-      } catch (e) {
+      } catch {
         logger.debug('[RAW ORPC MSG] (unparseable)', msgEvent.data);
       }
     });
@@ -468,13 +468,11 @@ app
         logger.info('Startup: Auto-Switch enabled, starting monitor...');
         CloudMonitorService.start();
       } else {
-        logger.info(
-          'Startup: Auto-Switch disabled, running one-time quota and AI credits sync...',
-        );
+        logger.info('Startup: Auto-Switch disabled, running one-time quota and AI credits sync...');
         await CloudMonitorService.poll();
       }
-    } catch (e) {
-      logger.error('Startup: Failed to initialize services', e);
+    } catch {
+      logger.error('Startup: Failed to initialize services');
     }
   })
   .then(async () => {
