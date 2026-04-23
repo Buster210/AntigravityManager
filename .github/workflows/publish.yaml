@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Build artifacts only, skip uploading to GitHub Release"
+        description: 'Build artifacts only, skip uploading to GitHub Release'
         required: false
         type: boolean
         default: true
       allow_update_published_release:
-        description: "Allow uploading assets to an already published release"
+        description: 'Allow uploading assets to an already published release'
         required: false
         type: boolean
         default: false
@@ -54,7 +54,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: "npm"
+          cache: 'npm'
 
       - name: Install Linux dependencies
         if: matrix.platform == 'linux'
@@ -159,7 +159,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: "npm"
+          cache: 'npm'
 
       - name: Resolve release tag
         id: release_tag

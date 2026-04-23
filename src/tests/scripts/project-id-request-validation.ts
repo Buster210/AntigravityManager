@@ -272,9 +272,7 @@ async function validateRuntimeAnthropicRequestFromRealTokenManager(): Promise<vo
   const captured = capturedBody as Record<string, unknown>;
   const tokenProjectId = selectedToken?.token?.project_id;
   const normalizedTokenProjectId =
-    isString(tokenProjectId) && !isEmpty(tokenProjectId.trim())
-      ? tokenProjectId.trim()
-      : undefined;
+    isString(tokenProjectId) && !isEmpty(tokenProjectId.trim()) ? tokenProjectId.trim() : undefined;
 
   if (normalizedTokenProjectId) {
     assert.equal(
