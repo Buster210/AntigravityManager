@@ -351,16 +351,6 @@ app.on('quit', (event, exitCode) => {
   logger.info(`App quit event triggered with code: ${exitCode}`);
 });
 
-/*
-async function installExtensions() {
-  try {
-    const result = await installExtension(REACT_DEVELOPER_TOOLS);
-    logger.info(`Extensions installed successfully: ${result.name}`);
-  } catch {
-    logger.error('Failed to install extensions');
-  }
-}
-*/
 function checkForUpdates() {
   updateElectronApp({
     updateSource: {
