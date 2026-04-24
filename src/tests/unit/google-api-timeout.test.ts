@@ -173,7 +173,6 @@ describe('GoogleAPIService user info parsing', () => {
         id: 'google-user-1',
         email: 'user@example.com',
         name: 'Example User',
-        family_name: undefined,
       }),
     );
   });
