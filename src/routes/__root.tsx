@@ -2,10 +2,7 @@ import { MainLayout } from '@/layouts/MainLayout';
 import { createRootRoute } from '@tanstack/react-router';
 
 function Root() {
-  return (
-    <MainLayout>
-    </MainLayout>
-  );
+  return <MainLayout></MainLayout>;
 }
 
 export const Route = createRootRoute({

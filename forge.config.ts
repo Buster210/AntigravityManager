@@ -45,13 +45,49 @@ const ignorePatterns = [
   /^\/\.github/,
   /^\/\.vscode/,
   /^\/\.idea/,
+  /^\/\.agent/,
+  /^\/\.agents/,
+  /^\/\.claude/,
+  /^\/\.codex/,
   /^\/openspec/,
   /^\/docs?/,
   /^\/scripts?/,
   /^\/tests?/,
   /^\/mocks?/,
   /^\/src/,
+  /^\/cli/,
+  /^\/types/,
+  /^\/playwright-report/,
   /^\/node_modules\/\.cache/,
+  /^\/node_modules\/\.vite/,
+  /^\/node_modules\/@types\//,
+  // Source maps & Types (very safe when anchored to extensions)
+  /\.js\.map$/,
+  /\.mjs\.map$/,
+  /\.d\.ts$/,
+  /\.d\.mts$/,
+  // Documentation files inside node_modules
+  /\/node_modules\/[^/]+\/(README|CHANGELOG|HISTORY|CHANGES|AUTHORS|CONTRIBUTORS)(\..+)?$/i,
+  // Dev config files
+  /^\/(AGENTS|CLAUDE|README|CHANGELOG|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY)\.md$/,
+  /^\/(README\.zh-CN)\.md$/,
+  /^\/eslint\.config/,
+  /^\/prettier\.config/,
+  /^\/\.prettierrc/,
+  /^\/\.prettierignore/,
+  /^\/playwright\.config/,
+  /^\/vitest\.config/,
+  /^\/release\.config/,
+  /^\/tsconfig/,
+  /^\/forge\.config/,
+  /^\/forge\.env/,
+  /^\/vite\..+\.config/,
+  /^\/components\.json/,
+  /^\/flake\.(nix|lock)/,
+  /^\/\.npmrc/,
+  /^\/\.nvmrc/,
+  /^\/ts-prune/,
+  /^\/(agm|run_cli)\.bat/,
 ];
 const setLanguagesHook = setLanguages([...keepLanguages.values()]);
 const packagerAfterCopy: HookFunction[] = [
@@ -250,6 +286,49 @@ const config: ForgeConfig = {
       } else {
         console.warn(`Assets directory not found: ${assetsSrc}`);
       }
+
+      // --- SURGICAL PRUNING ---
+      console.log('Pruning unnecessary files from node_modules...');
+
+      const prunePaths = [
+        // lucide-react: only ESM is used by Vite, CJS/UMD are dead weight
+        'node_modules/lucide-react/dist/cjs',
+        'node_modules/lucide-react/dist/umd',
+        // date-fns: CDN and maps are not needed
+        'node_modules/date-fns/cdn.js',
+        'node_modules/date-fns/cdn.js.map',
+        'node_modules/date-fns/cdn.min.js',
+        'node_modules/date-fns/cdn.min.js.map',
+        // moment locales (transitive via winston-daily-rotate-file)
+        'node_modules/moment/min',
+      ];
+
+      for (const prunePath of prunePaths) {
+        const fullPath = path.join(buildPath, prunePath);
+        if (fs.existsSync(fullPath)) {
+          fs.rmSync(fullPath, { recursive: true, force: true });
+        }
+      }
+
+      // Prune moment locales (keep only needed ones if any, or none since app uses date-fns)
+      const momentLocalePath = path.join(buildPath, 'node_modules/moment/locale');
+      if (fs.existsSync(momentLocalePath)) {
+        fs.rmSync(momentLocalePath, { recursive: true, force: true });
+      }
+
+      // Prune date-fns locales surgically (keep only en-US, zh-CN, ru, vi)
+      const dateFnsLocalePath = path.join(buildPath, 'node_modules/date-fns/locale');
+      if (fs.existsSync(dateFnsLocalePath)) {
+        const keptLocales = new Set(['en-US', 'zh-CN', 'ru', 'vi', '_lib']);
+        const items = fs.readdirSync(dateFnsLocalePath);
+        for (const item of items) {
+          const itemBase = item.replace(/\.(js|cjs|d\.ts|d\.cts)$/, '');
+          if (!keptLocales.has(itemBase) && !keptLocales.has(item)) {
+            fs.rmSync(path.join(dateFnsLocalePath, item), { recursive: true, force: true });
+          }
+        }
+      }
+
     },
     postMake: async (_config, makeResults) => {
       if (!makeResults?.length) {

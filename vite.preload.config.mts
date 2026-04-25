@@ -26,7 +26,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
-      sourcemap: true,
+      sourcemap: shouldEnableSentry ? 'hidden' : false,
       rollupOptions: {
         external: ['better-sqlite3', 'keytar'],
       },
