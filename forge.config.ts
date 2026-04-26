@@ -18,7 +18,6 @@ import { stringify as yamlStringify } from 'yaml';
 
 const nativeModules = ['better-sqlite3', 'keytar', 'bindings', 'file-uri-to-path'];
 const ResolvedMakerAppImage = MakerAppImage;
-const keepLanguages = new Set(['en', 'en-US', 'zh-CN', 'ru']);
 const windowsExecutableName = 'antigravity-manager';
 
 const isStartCommand = process.argv.some((arg) => arg.includes('start'));
@@ -34,56 +33,97 @@ const ymlBaseNameMap: Record<string, string> = {
   linux: 'latest-linux',
   win32: 'latest',
 };
-const ignorePatterns = [
-  /^\/\.git/,
-  /^\/\.github/,
-  /^\/\.vscode/,
-  /^\/\.idea/,
-  /^\/\.agent/,
-  /^\/\.agents/,
-  /^\/\.claude/,
-  /^\/\.codex/,
-  /^\/openspec/,
-  /^\/docs?/,
-  /^\/scripts?/,
-  /^\/tests?/,
-  /^\/mocks?/,
-  /^\/src/,
-  /^\/cli/,
-  /^\/types/,
-  /^\/playwright-report/,
-  /^\/node_modules\/\.cache/,
-  /^\/node_modules\/\.vite/,
-  /^\/node_modules\/@types\//,
-  // Source maps & Types (very safe when anchored to extensions)
-  /\.js\.map$/,
-  /\.mjs\.map$/,
-  /\.d\.ts$/,
-  /\.d\.mts$/,
-  // Documentation files inside node_modules
-  /\/node_modules\/[^/]+\/(README|CHANGELOG|HISTORY|CHANGES|AUTHORS|CONTRIBUTORS)(\..+)?$/i,
-  // Dev config files
-  /^\/(AGENTS|CLAUDE|README|CHANGELOG|CONTRIBUTING|CODE_OF_CONDUCT|SECURITY)\.md$/,
-  /^\/(README\.zh-CN)\.md$/,
-  /^\/eslint\.config/,
-  /^\/prettier\.config/,
-  /^\/\.prettierrc/,
-  /^\/\.prettierignore/,
-  /^\/playwright\.config/,
-  /^\/vitest\.config/,
-  /^\/release\.config/,
-  /^\/tsconfig/,
-  /^\/forge\.config/,
-  /^\/forge\.env/,
-  /^\/vite\..+\.config/,
-  /^\/components\.json/,
-  /^\/flake\.(nix|lock)/,
-  /^\/\.npmrc/,
-  /^\/\.nvmrc/,
-  /^\/ts-prune/,
-  /^\/(agm|run_cli)\.bat/,
-];
-const setLanguagesHook = setLanguages([...keepLanguages.values()]);
+const ignoreFunction = (filePath: string) => {
+  const normalizedPath = filePath.replace(/\\/g, '/');
+  const relativePath = normalizedPath.startsWith('/')
+    ? normalizedPath.substring(1)
+    : normalizedPath;
+
+  const ignorePrefixes = [
+    '.git/',
+    '.github/',
+    '.vscode/',
+    '.idea/',
+    '.agent/',
+    '.agents/',
+    '.claude/',
+    '.codex/',
+    'openspec/',
+    'docs/',
+    'scripts/',
+    'tests/',
+    'mocks/',
+    'src/',
+    'cli/',
+    'types/',
+    'playwright-report/',
+    'dist/',
+    'images/',
+    'node_modules/',
+    'out/',
+    'test-results/',
+  ];
+
+  const ignoreFiles = [
+    'AGENTS.md',
+    'CLAUDE.md',
+    'README.md',
+    'CHANGELOG.md',
+    'CONTRIBUTING.md',
+    'CODE_OF_CONDUCT.md',
+    'SECURITY.md',
+    'README.zh-CN.md',
+    'eslint.config.mjs',
+    'prettier.config.cjs',
+    '.prettierrc',
+    '.prettierignore',
+    'playwright.config.ts',
+    'vitest.config.mjs',
+    'release.config.cjs',
+    'tsconfig.json',
+    'tsconfig.node.json',
+    'forge.config.ts',
+    'forge.env.d.ts',
+    'vite.main.config.mts',
+    'vite.preload.config.mts',
+    'vite.renderer.config.mts',
+    'components.json',
+    'flake.nix',
+    'flake.lock',
+    '.npmrc',
+    '.nvmrc',
+    'ts-prune-output.txt',
+    'agm.bat',
+    'run_cli.bat',
+    'index.html',
+    'package-lock.json',
+    '.gitignore',
+    'test-process.ts',
+  ];
+
+  if (
+    ignorePrefixes.some(
+      (prefix) => relativePath.startsWith(prefix) || relativePath === prefix.slice(0, -1),
+    )
+  ) {
+    return true;
+  }
+
+  if (ignoreFiles.includes(relativePath)) {
+    return true;
+  }
+
+  if (
+    relativePath.endsWith('.js.map') ||
+    relativePath.endsWith('.mjs.map') ||
+    relativePath.endsWith('.d.ts') ||
+    relativePath.endsWith('.d.mts')
+  ) {
+    return true;
+  }
+
+  return false;
+};
 const packagerAfterCopy = [
   (
     buildPath: string,
@@ -92,12 +132,51 @@ const packagerAfterCopy = [
     arch: string,
     callback: (err?: any) => void,
   ) => {
-    if (platform !== 'win32') {
-      callback();
-      return;
-    }
+    const languages =
+      platform === 'darwin' || platform === 'mas'
+        ? ['en', 'en_GB', 'zh_CN', 'ru']
+        : ['en', 'en-US', 'en-GB', 'zh-CN', 'ru'];
 
-    setLanguagesHook(buildPath, electronVersion, platform, arch, callback);
+    const hook = setLanguages(languages);
+
+    hook(buildPath, electronVersion, platform, arch, () => {
+      if (platform === 'darwin' || platform === 'mas') {
+        try {
+          const frameworkResourcesPath = path.resolve(
+            buildPath,
+            '..',
+            '..',
+            'Frameworks',
+            'Electron Framework.framework',
+            'Versions',
+            'A',
+            'Resources',
+          );
+
+          if (fs.existsSync(frameworkResourcesPath)) {
+            const items = fs.readdirSync(frameworkResourcesPath);
+            const targetPrefixes = ['en', 'zh_CN', 'ru'];
+
+            for (const item of items) {
+              if (item.endsWith('.lproj')) {
+                const isTarget = targetPrefixes.some((prefix) => item.startsWith(prefix));
+                if (!isTarget) {
+                  fs.rmSync(path.join(frameworkResourcesPath, item), {
+                    recursive: true,
+                    force: true,
+                  });
+                }
+              }
+            }
+            console.log('Pruned unused Electron Framework locales on macOS.');
+          }
+        } catch (e) {
+          console.error('Failed to prune Framework locales:', e);
+        }
+      }
+
+      callback();
+    });
   },
 ];
 
@@ -239,7 +318,7 @@ const config: ForgeConfig = {
     icon: 'images/icon', // Electron Forge automatically adds .icns/.ico
     extraResource: ['src/assets'], // Copy assets folder to resources/assets
     afterCopy: packagerAfterCopy as any,
-    ignore: ignorePatterns,
+    ignore: ignoreFunction,
     prune: true,
   },
   rebuildConfig: {},
@@ -295,6 +374,11 @@ const config: ForgeConfig = {
         'node_modules/date-fns/cdn.min.js.map',
         // moment locales (transitive via winston-daily-rotate-file)
         'node_modules/moment/min',
+        // native modules: deps, src, and unused node_modules
+        'node_modules/better-sqlite3/deps',
+        'node_modules/better-sqlite3/src',
+        'node_modules/keytar/src',
+        'node_modules/keytar/node_modules',
       ];
 
       for (const prunePath of prunePaths) {
@@ -319,6 +403,31 @@ const config: ForgeConfig = {
           const itemBase = item.replace(/\.(js|cjs|d\.ts|d\.cts)$/, '');
           if (!keptLocales.has(itemBase) && !keptLocales.has(item)) {
             fs.rmSync(path.join(dateFnsLocalePath, item), { recursive: true, force: true });
+          }
+        }
+      }
+
+      // Prune duplicate fonts from ASAR
+      const fontsPath = path.join(buildPath, 'resources', 'assets', 'fonts');
+      if (fs.existsSync(fontsPath)) {
+        fs.rmSync(fontsPath, { recursive: true, force: true });
+        console.log('Pruned duplicate fonts from ASAR.');
+      }
+    },
+    postPackage: async (forgeConfig, packageResult) => {
+      for (const outputPath of packageResult.outputPaths) {
+        if (packageResult.platform === 'darwin') {
+          const fontsPath = path.join(
+            outputPath,
+            'Antigravity Manager.app',
+            'Contents',
+            'Resources',
+            'assets',
+            'fonts',
+          );
+          if (fs.existsSync(fontsPath)) {
+            fs.rmSync(fontsPath, { recursive: true, force: true });
+            console.log(`Removed duplicate fonts from ${fontsPath}`);
           }
         }
       }
@@ -536,6 +645,7 @@ const config: ForgeConfig = {
       : []),
     new MakerDMG(
       {
+        format: 'ULFO',
         overwrite: true,
         icon: 'images/icon.icns',
         iconSize: 160,

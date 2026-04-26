@@ -44,8 +44,9 @@ export default defineConfig(({ mode }) => {
           plugins: ['babel-plugin-react-compiler'],
         },
       }),
-      codeInspectorPlugin({ bundler: 'vite' }),
+      ...(mode !== 'production' ? [codeInspectorPlugin({ bundler: 'vite' })] : []),
     ],
+    esbuild: mode === 'production' ? { drop: ['console', 'debugger'] } : undefined,
     optimizeDeps: {
       entries: ['index.html'],
     },
