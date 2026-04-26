@@ -16,13 +16,15 @@
     "sourceMap": true,
     "strict": true,
     "baseUrl": ".",
+    "ignoreDeprecations": "6.0",
     "paths": {
       "@/*": ["./src/*"]
     },
     "outDir": "dist",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "types": ["node", "react", "react-dom", "better-sqlite3", "lodash-es", "uuid", "vitest"]
   },
   "include": [
     "src/**/*",

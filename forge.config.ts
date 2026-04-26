@@ -1,11 +1,5 @@
 import crypto from 'crypto';
 import { FuseV1Options, FuseVersion } from '@electron/fuses';
-import type {
-  HookFunction,
-  HookFunctionErrorCallback,
-  TargetArch,
-  TargetPlatform,
-} from '@electron/packager';
 import { MakerDeb } from '@electron-forge/maker-deb';
 import { MakerDMG } from '@electron-forge/maker-dmg';
 import { MakerRpm } from '@electron-forge/maker-rpm';
@@ -90,13 +84,13 @@ const ignorePatterns = [
   /^\/(agm|run_cli)\.bat/,
 ];
 const setLanguagesHook = setLanguages([...keepLanguages.values()]);
-const packagerAfterCopy: HookFunction[] = [
+const packagerAfterCopy = [
   (
     buildPath: string,
     electronVersion: string,
-    platform: TargetPlatform,
-    arch: TargetArch,
-    callback: HookFunctionErrorCallback,
+    platform: string,
+    arch: string,
+    callback: (err?: any) => void,
   ) => {
     if (platform !== 'win32') {
       callback();
@@ -244,7 +238,7 @@ const config: ForgeConfig = {
     executableName: windowsExecutableName,
     icon: 'images/icon', // Electron Forge automatically adds .icns/.ico
     extraResource: ['src/assets'], // Copy assets folder to resources/assets
-    afterCopy: packagerAfterCopy,
+    afterCopy: packagerAfterCopy as any,
     ignore: ignorePatterns,
     prune: true,
   },
@@ -328,7 +322,6 @@ const config: ForgeConfig = {
           }
         }
       }
-
     },
     postMake: async (_config, makeResults) => {
       if (!makeResults?.length) {
