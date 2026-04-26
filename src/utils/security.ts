@@ -42,7 +42,7 @@ function buildKeychainAccessHint(error: unknown): string | null {
     return null;
   }
 
-  let appPath = '';
+  let appPath: string;
   try {
     appPath = app.getAppPath();
   } catch {
@@ -355,7 +355,7 @@ async function generatePrimaryMasterKey(): Promise<MasterKeyState> {
     const hint = buildKeychainAccessHint(error);
     logger.error('Security: Failed to access keychain/credential manager', error);
     const message = hint ? `${KEYCHAIN_ERROR_CODE}|${hint}` : KEYCHAIN_ERROR_CODE;
-    throw new Error(message);
+    throw new Error(message, { cause: error });
   }
 }
 
@@ -372,7 +372,7 @@ export async function encrypt(text: string): Promise<string> {
     return encryptWithKey(key, text);
   } catch (error) {
     logger.error('Security: Encryption failed', error);
-    throw new Error('Encryption failed');
+    throw new Error('Encryption failed', { cause: error });
   }
 }
 
@@ -447,12 +447,12 @@ export async function decryptWithMigration(
 
     if (errorMessage.includes('Invalid key length') || errorMessage.includes('Invalid IV length')) {
       logger.error('Security: Decryption failed - corrupted encrypted data');
-      throw new Error('Decryption failed: Corrupted encrypted data');
+      throw new Error('Decryption failed: Corrupted encrypted data', { cause: error });
     }
 
     if (!isAuthTagMismatchError(errorMessage)) {
       logger.error('Security: Decryption failed', error);
-      throw new Error('Decryption failed');
+      throw new Error('Decryption failed', { cause: error });
     }
 
     const keyPath = getFallbackKeyPath();
@@ -481,7 +481,9 @@ export async function decryptWithMigration(
     logger.error(
       'Security: Decryption failed - authentication tag mismatch (wrong key or corrupted data)',
     );
-    throw new Error(`${DATA_MIGRATION_ERROR_CODE}|${DATA_MIGRATION_HINT_RELOGIN}`);
+    throw new Error(`${DATA_MIGRATION_ERROR_CODE}|${DATA_MIGRATION_HINT_RELOGIN}`, {
+      cause: error,
+    });
   }
 }
 

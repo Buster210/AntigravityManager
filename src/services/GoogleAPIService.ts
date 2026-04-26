@@ -781,7 +781,7 @@ export class GoogleAPIService {
       };
     } catch (err) {
       logger.error('[GoogleAPIService] Malformed user info response:', err);
-      throw new Error('Received malformed user info from Google APIs');
+      throw new Error('Received malformed user info from Google APIs', { cause: err });
     }
   }
 

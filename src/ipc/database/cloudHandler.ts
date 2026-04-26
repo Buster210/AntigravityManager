@@ -1443,7 +1443,7 @@ export class CloudAccountRepo {
       } catch (apiError: any) {
         const errorMsg = `Failed to validate token with Google API. The token may be expired. Please re-login in Antigravity IDE. Error: ${apiError.message}`;
         logger.error(`SyncLocal: ${errorMsg}`, apiError);
-        throw new Error(errorMsg);
+        throw new Error(errorMsg, { cause: apiError });
       }
 
       // 4. Check Duplicate & Construct Account

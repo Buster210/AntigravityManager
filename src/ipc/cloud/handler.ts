@@ -108,7 +108,7 @@ async function ensureEnterpriseProjectReady(account: CloudAccount): Promise<void
     `[OAuth] Account ${account.email} is using enterprise OAuth client but missing project_id. Resolving before switch...`,
   );
 
-  let resolvedProjectId: string | null = null;
+  let resolvedProjectId: string | null;
   try {
     resolvedProjectId = await GoogleAPIService.fetchProjectId(
       account.token.access_token,
@@ -119,6 +119,7 @@ async function ensureEnterpriseProjectReady(account: CloudAccount): Promise<void
       `Account ${account.email} cannot be switched safely: missing enterprise project_id and auto-resolve failed (${extractErrorMessage(
         error,
       )}). Please re-login with a non-enterprise OAuth client or a project-enabled token.`,
+      { cause: error },
     );
   }
 
@@ -358,7 +359,9 @@ export async function refreshAccountQuota(accountId: string): Promise<CloudAccou
     } catch (e) {
       logger.error(`Failed to refresh token during time-check for ${account.email}`, e);
       await markAccountStatusFromError(account, e);
-      throw new Error(`Token refresh failed for ${account.email}. Please try logging in again.`);
+      throw new Error(`Token refresh failed for ${account.email}. Please try logging in again.`, {
+        cause: e,
+      });
     }
   }
 
@@ -539,7 +542,7 @@ export async function switchCloudAccount(accountId: string): Promise<void> {
           logger.warn('Failed to refresh token before IDE injection', e);
           await markAccountStatusFromError(account, e);
           const reason = extractErrorMessage(e);
-          throw new Error(formatSwitchRefreshError(reason));
+          throw new Error(formatSwitchRefreshError(reason), { cause: e });
         }
       })();
 
@@ -581,7 +584,7 @@ export async function switchCloudAccount(accountId: string): Promise<void> {
       });
     } catch (err: any) {
       logger.error('Failed to switch cloud account', err);
-      throw new Error(`Switch failed: ${err.message || 'Unknown error'}`);
+      throw new Error(`Switch failed: ${err.message || 'Unknown error'}`, { cause: err });
     }
   });
 }

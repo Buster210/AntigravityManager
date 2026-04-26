@@ -94,6 +94,7 @@ async function callLive(
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(
       `Failed to call ${url}. Ensure proxy service is running and reachable. Original error: ${message}`,
+      { cause: error },
     );
   } finally {
     clearTimeout(timer);
