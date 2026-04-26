@@ -362,20 +362,21 @@ export async function restoreIdentityProfileRevision(
     throw new Error(`Account not found: ${accountId}`);
   }
 
-  let targetProfile: DeviceProfile | null = null;
+  let targetProfile: DeviceProfile;
   if (versionId === 'baseline') {
-    targetProfile = loadGlobalOriginalProfile();
-    if (!targetProfile) {
+    const baseline = loadGlobalOriginalProfile();
+    if (!baseline) {
       throw new Error('Global original profile not found');
     }
+    targetProfile = baseline;
     for (const version of getDeviceHistory(account)) {
       version.isCurrent = false;
     }
   } else if (versionId === 'current') {
-    targetProfile = account.deviceProfile || null;
-    if (!targetProfile) {
+    if (!account.deviceProfile) {
       throw new Error('No currently bound profile');
     }
+    targetProfile = account.deviceProfile;
   } else {
     const history = getDeviceHistory(account);
     const targetVersion = history.find((version) => version.id === versionId);

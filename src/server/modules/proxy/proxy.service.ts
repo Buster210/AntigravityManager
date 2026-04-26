@@ -141,8 +141,8 @@ export class ProxyService {
               );
               return this.toAnthropicChatResponse(transformResponse(response));
             }
-          } catch (fallbackErr) {
-            lastError = fallbackErr;
+          } catch {
+            // Fallback failed, continue to standard error handling
           }
         }
 
@@ -183,8 +183,8 @@ export class ProxyService {
                 model: request.model,
               };
             }
-          } catch (downgradeErr) {
-            lastError = downgradeErr;
+          } catch {
+            // Downgrade failed, continue to standard error handling
           }
         }
 

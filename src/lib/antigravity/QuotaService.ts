@@ -89,7 +89,7 @@ export class QuotaService {
 
     const client = this.createClient();
     const payload = finalProjectId ? { project: finalProjectId } : {};
-    let lastError: Error | null = null;
+    let lastError: Error | undefined;
 
     for (let endpointIndex = 0; endpointIndex < QUOTA_API_ENDPOINTS.length; endpointIndex++) {
       const endpoint = QUOTA_API_ENDPOINTS[endpointIndex];
@@ -143,7 +143,7 @@ export class QuotaService {
 
         if (axios.isAxiosError(error)) {
           const status = error.response?.status;
-          let text = '';
+          let text: string;
           try {
             text = JSON.stringify(error.response?.data || '');
           } catch {
