@@ -33,8 +33,9 @@ describe('CloudMonitorService', () => {
     expect(pollSpy).toHaveBeenCalledTimes(1);
 
     // Fast forward 5 minutes
+    // At 1 minute interval: 0m (initial), 1m, 2m, 3m, 4m, 5m = 6 calls
     await vi.advanceTimersByTimeAsync(1000 * 60 * 5);
-    expect(pollSpy).toHaveBeenCalledTimes(2);
+    expect(pollSpy).toHaveBeenCalledTimes(6);
 
     pollSpy.mockRestore();
   });
@@ -51,19 +52,14 @@ describe('CloudMonitorService', () => {
     vi.mocked(CloudAccountRepo.getAccounts).mockResolvedValue(mockAccounts as never);
     vi.mocked(GoogleAPIService.fetchQuota).mockResolvedValue({ models: {} } as never);
 
-    // Start poll but don't await immediately, as it pauses
     const pollPromise = CloudMonitorService.poll();
-
-    // Advance time to pass the 1s sleep
-    await vi.advanceTimersByTimeAsync(1000);
-
-    // Now await
     await pollPromise;
 
     expect(CloudAccountRepo.getAccounts).toHaveBeenCalled();
     expect(GoogleAPIService.fetchQuota).toHaveBeenCalledWith('valid_token', undefined);
-    expect(CloudAccountRepo.updateQuota).toHaveBeenCalledWith('acc1', expect.anything());
-    expect(CloudAccountRepo.updateLastUsed).toHaveBeenCalledWith('acc1');
+    expect(CloudAccountRepo.updateQuotasBatch).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ id: 'acc1', quota: expect.anything() })]),
+    );
     expect(AutoSwitchService.checkAndSwitchIfNeeded).toHaveBeenCalled();
   });
 
@@ -88,9 +84,7 @@ describe('CloudMonitorService', () => {
     });
     vi.mocked(GoogleAPIService.fetchQuota).mockResolvedValue({ models: {} } as never);
 
-    // Same async pattern
     const pollPromise = CloudMonitorService.poll();
-    await vi.advanceTimersByTimeAsync(1000);
     await pollPromise;
 
     expect(GoogleAPIService.refreshAccessToken).toHaveBeenCalledWith(
@@ -188,7 +182,6 @@ describe('CloudMonitorService', () => {
       vi.mocked(CloudAccountRepo.getAccounts).mockResolvedValue([]);
 
       const focusPromise = CloudMonitorService.handleAppFocus();
-      await vi.advanceTimersByTimeAsync(1000); // For poll sleep
       await focusPromise;
 
       expect(clearIntervalSpy).toHaveBeenCalled();

@@ -758,6 +758,49 @@ export class CloudAccountRepo {
     }
   }
 
+  /**
+   * Updates multiple account quotas in a single transaction.
+   * Significantly more efficient than multiple individual updates.
+   */
+  static async updateQuotasBatch(updates: { id: string; quota: any }[]): Promise<void> {
+    if (updates.length === 0) return;
+
+    const { raw, orm } = getCloudDb();
+
+    try {
+      // Prepare all encryptions in parallel before starting transaction
+      // to keep the transaction time as short as possible.
+      const encryptedUpdates = await Promise.all(
+        updates.map(async (u) => {
+          CloudQuotaDataSchema.parse(u.quota);
+          const encrypted = await encrypt(JSON.stringify(u.quota));
+          return { id: u.id, encrypted };
+        }),
+      );
+
+      orm.transaction((tx) => {
+        for (const update of encryptedUpdates) {
+          tx.update(accounts)
+            .set({
+              quotaJson: update.encrypted,
+              lastUsed: Math.floor(Date.now() / 1000),
+              status: 'active',
+              statusReason: null,
+            })
+            .where(eq(accounts.id, update.id))
+            .run();
+        }
+      });
+
+      logger.info(`Batch updated ${updates.length} cloud account quotas`);
+    } catch (error) {
+      logger.error('Failed to batch update quotas', error);
+      throw new Error('Batch quota update failed', { cause: error });
+    } finally {
+      raw.close();
+    }
+  }
+
   static updateLastUsed(id: string): void {
     const { raw, orm } = getCloudDb();
     try {
@@ -989,7 +1032,7 @@ export class CloudAccountRepo {
       logger.info(`Updated proxy for account ${id}: ${proxyUrl ?? 'none'}`);
     } catch (error) {
       logger.error(`Failed to update proxy for account ${id}`, error);
-      throw error;
+      throw new Error(`Failed to update proxy for account ${id}`, { cause: error });
     } finally {
       raw.close();
     }
@@ -1244,7 +1287,9 @@ export class CloudAccountRepo {
       }
     }
 
-    throw lastError;
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(String(lastError), { cause: lastError });
   }
 
   static injectCloudToken(account: CloudAccount): void {
