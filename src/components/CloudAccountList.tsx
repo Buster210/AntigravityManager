@@ -260,7 +260,9 @@ export function CloudAccountList() {
     }
     const activeClientKey = oauthClients.find((client) => client.is_active)?.key;
     if (activeClientKey) {
-      setSelectedOAuthClientKey(activeClientKey);
+      setTimeout(() => {
+        setSelectedOAuthClientKey(activeClientKey);
+      }, 0);
     }
   }, [oauthClients, selectedOAuthClientKey]);
   // Listen for Google Auth Code

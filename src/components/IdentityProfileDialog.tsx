@@ -134,7 +134,9 @@ export function IdentityProfileDialog({ account, open, onOpenChange }: IdentityP
     if (!open) {
       return;
     }
-    void refreshProfiles();
+    setTimeout(() => {
+      void refreshProfiles();
+    }, 0);
   }, [open, refreshProfiles]);
 
   const runAction = async (key: string, action: () => Promise<void>) => {

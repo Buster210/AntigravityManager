@@ -36,8 +36,9 @@ function SettingsPage() {
   // Sync config to local state when loaded
   useEffect(() => {
     if (config) {
-      // eslint-disable-next-line
-      setProxyConfig(config.proxy);
+      setTimeout(() => {
+        setProxyConfig(config.proxy);
+      }, 0);
     }
   }, [config]);
 

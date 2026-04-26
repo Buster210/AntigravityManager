@@ -123,7 +123,9 @@ function ProxyPage() {
   useEffect(() => {
     if (localIps && localIps.length > 0 && !selectedIp) {
       const recommended = localIps.find((ip) => ip.isRecommended);
-      setSelectedIp(recommended?.address || localIps[0].address);
+      setTimeout(() => {
+        setSelectedIp(recommended?.address || localIps[0].address);
+      }, 0);
     }
   }, [localIps, selectedIp]);
 
