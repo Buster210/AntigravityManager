@@ -147,32 +147,48 @@ class Logger {
   }
 
   log(level: LogLevel, message: string, ...args: unknown[]) {
-    const formattedArgs = this.formatArgs(args);
-    const mergedMessage = formattedArgs ? `${message} ${formattedArgs}` : message;
     const now = Date.now();
-    const formattedMessage = `[${new Date(now).toISOString()}] [${level.toUpperCase()}] ${mergedMessage}`;
 
-    this.recentLogs.push({
+    // 1. Immediately store in local history for UI/consistency
+    // We do this synchronously to ensure the 'recentLogs' state is updated in the same tick
+    // but we defer the expensive formatting and winston call.
+    const tempEntry: LogEntry = {
       timestamp: now,
       level,
-      message: mergedMessage,
-      formatted: formattedMessage,
-    });
+      message, // Brief message for now
+      formatted: `[${new Date(now).toISOString()}] [${level.toUpperCase()}] ${message}`,
+    };
+    this.recentLogs.push(tempEntry);
     this.pruneLogs(now);
 
-    this.winstonLogger.log({
-      level,
-      message: mergedMessage,
-    });
+    // 2. Defer expensive stringification and transport to next tick
+    setImmediate(() => {
+      try {
+        const formattedArgs = this.formatArgs(args);
+        const mergedMessage = formattedArgs ? `${message} ${formattedArgs}` : message;
 
-    if (level === 'error' && this.sentryEnabled && this.sentryReporter) {
-      this.sentryReporter({
-        level,
-        message: mergedMessage,
-        error: this.extractError(args),
-        logs: [...this.recentLogs],
-      });
-    }
+        // Update the entry in local history with the full merged message
+        tempEntry.message = mergedMessage;
+        tempEntry.formatted = `[${new Date(now).toISOString()}] [${level.toUpperCase()}] ${mergedMessage}`;
+
+        this.winstonLogger.log({
+          level,
+          message: mergedMessage,
+        });
+
+        if (level === 'error' && this.sentryEnabled && this.sentryReporter) {
+          this.sentryReporter({
+            level,
+            message: mergedMessage,
+            error: this.extractError(args),
+            logs: [...this.recentLogs],
+          });
+        }
+      } catch (e) {
+        // Fallback for logging errors during logging
+        console.error('CRITICAL: Logger failed in setImmediate', e);
+      }
+    });
   }
 
   info(message: string, ...args: unknown[]) {
