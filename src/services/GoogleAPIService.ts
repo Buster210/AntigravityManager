@@ -684,7 +684,9 @@ export class GoogleAPIService {
       throw new Error(`Token exchange failed for client [${client.key}]: ${text}`);
     }
 
-    throw new Error(`Token exchange failed for all OAuth clients: ${attemptErrors.join(' | ')}`);
+    throw new Error(`Token exchange failed for all OAuth clients: ${attemptErrors.join(' | ')}`, {
+      cause: attemptErrors,
+    });
   }
 
   /**
@@ -743,7 +745,9 @@ export class GoogleAPIService {
       throw new Error(`Token refresh failed for client [${client.key}]: ${text}`);
     }
 
-    throw new Error(`Token refresh failed for all OAuth clients: ${attemptErrors.join(' | ')}`);
+    throw new Error(`Token refresh failed for all OAuth clients: ${attemptErrors.join(' | ')}`, {
+      cause: attemptErrors,
+    });
   }
 
   /**
@@ -825,7 +829,10 @@ export class GoogleAPIService {
     }
 
     if (!projectId && !subscriptionTier) {
-      throw lastError || new Error('Failed to fetch project context after multiple attempts.');
+      throw (
+        lastError ||
+        new Error('Failed to fetch project context after multiple attempts.', { cause: lastError })
+      );
     }
 
     return {
@@ -997,6 +1004,6 @@ export class GoogleAPIService {
       }
     }
 
-    throw lastError || new Error('Quota check failed');
+    throw lastError || new Error('Quota check failed', { cause: lastError });
   }
 }
