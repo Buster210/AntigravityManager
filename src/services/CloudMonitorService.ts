@@ -202,6 +202,7 @@ export class CloudMonitorService {
       }
 
       // Check for Quota Alerts
+      await this.checkQuotaAlerts(allAccounts);
 
       // Check for Auto-Switch
       await AutoSwitchService.checkAndSwitchIfNeeded();
@@ -276,3 +277,30 @@ export class CloudMonitorService {
   }
 
   private static async checkQuotaAlerts(accounts: any[]) {
+    const alertEnabled = CloudAccountRepo.getSetting<boolean>('quota_alert_enabled', false);
+    const alertThreshold = CloudAccountRepo.getSetting<number>('quota_alert_threshold', 20);
+    const notificationLanguage = getCloudMonitorLanguage(
+      CloudAccountRepo.getSetting<string>('language', 'en'),
+    );
+    const notificationText = CLOUD_MONITOR_NOTIFICATION_TEXT[notificationLanguage];
+
+    if (!alertEnabled) return;
+
+    for (const account of accounts) {
+      if (!account.quota?.models) continue;
+      const lowQuotaModels = Object.entries(account.quota.models)
+        .filter(([_, info]: [any, any]) => info.percentage <= alertThreshold && info.percentage > 0)
+        .map(([name, info]: [any, any]) => {
+          return info.display_name || name.replace('models/', '').replace(/-/g, ' ');
+        });
+
+      if (lowQuotaModels.length > 0) {
+        new Notification({
+          title: notificationText.lowQuotaTitle,
+          body: notificationText.lowQuotaBody(account.email, lowQuotaModels.join(', ')),
+          silent: false,
+        }).show();
+      }
+    }
+  }
+}

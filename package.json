@@ -14,7 +14,10 @@
   },
   "scripts": {
     "start": "electron-forge start",
+    "rebuild": "electron-rebuild -f -w better-sqlite3,keytar",
+    "prepackage": "npm run rebuild",
     "package": "electron-forge package",
+    "premake": "npm run rebuild",
     "make": "electron-forge make",
     "publish": "electron-forge publish",
     "lint": "eslint .",
