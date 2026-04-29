@@ -1,4 +1,3 @@
-import axios from 'axios';
 import { isString } from 'lodash-es';
 import { getAntigravityVersion } from '../../../utils/antigravityVersion';
 import { logger } from '../../../utils/logger';
@@ -118,19 +117,18 @@ export function resolveLocalInstalledVersion(): string | null {
 async function fetchTextPayload(url: string): Promise<string | null> {
   try {
     const discoveryVersion = resolveLocalInstalledVersion() ?? FALLBACK_VERSION;
-    const response = await axios.get<string>(url, {
-      timeout: DEFAULT_REMOTE_TIMEOUT_MS,
-      responseType: 'text',
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(DEFAULT_REMOTE_TIMEOUT_MS),
       headers: {
         'User-Agent': buildUserAgent(discoveryVersion),
       },
     });
 
-    if (isString(response.data)) {
-      return response.data;
+    if (!response.ok) {
+      return null;
     }
 
-    return JSON.stringify(response.data);
+    return await response.text();
   } catch {
     return null;
   }
