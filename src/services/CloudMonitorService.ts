@@ -237,22 +237,24 @@ export class CloudMonitorService {
       accessToken = newToken.access_token;
     }
 
-    // 2. Fetch Quota
-    const quota = await GoogleAPIService.fetchQuota(accessToken, account.proxy_url);
+    // 2. Fetch quota and AI credits concurrently — independent upstream calls, so
+    // overlap them instead of paying both round-trips serially. Credit failures must
+    // not fail the whole refresh, so isolate them and fall back to the previous value.
     const previousAICredits = account.quota?.ai_credits;
+    const [quota, aiCredits] = await Promise.all([
+      GoogleAPIService.fetchQuota(accessToken, account.proxy_url),
+      Promise.resolve(GoogleAPIService.fetchAICredits(accessToken, account.proxy_url)).catch(
+        (creditError) => {
+          logger.warn(`Monitor: Failed to fetch credits for ${account.email}`, creditError);
+          return null;
+        },
+      ),
+    ]);
 
-    try {
-      const aiCredits = await GoogleAPIService.fetchAICredits(accessToken, account.proxy_url);
-      if (aiCredits) {
-        quota.ai_credits = aiCredits;
-      } else if (previousAICredits) {
-        quota.ai_credits = previousAICredits;
-      }
-    } catch (creditError) {
-      logger.warn(`Monitor: Failed to fetch credits for ${account.email}`, creditError);
-      if (previousAICredits) {
-        quota.ai_credits = previousAICredits;
-      }
+    if (aiCredits) {
+      quota.ai_credits = aiCredits;
+    } else if (previousAICredits) {
+      quota.ai_credits = previousAICredits;
     }
 
     return quota;
