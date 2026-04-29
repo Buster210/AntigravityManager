@@ -51,6 +51,16 @@ interface OAuthClientRegistry {
 
 let cachedOAuthClientRegistry: OAuthClientRegistry | null = null;
 
+// --- Performance caches (best-of-both: cut redundant round-trips) ---
+// Project context (projectId + subscriptionTier) keyed by access token. Token-scoped,
+// so a token refresh naturally misses and re-fetches — a miss is never wrong, only
+// slower. TTL bounds staleness of subscription-tier changes.
+const PROJECT_CONTEXT_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const projectContextCache = new Map<string, ProjectContext & { timestamp: number }>();
+// Accounts whose `fetchCredits` endpoint has 404'd this session — skip the doomed
+// call and go straight to the loadCodeAssist fallback.
+const accountsWithoutCreditsEndpoint = new Set<string>();
+
 function normalizeClientKey(key: string): string {
   return key.trim().toLowerCase();
 }
@@ -797,6 +807,13 @@ export class GoogleAPIService {
       metadata: { ideType: 'ANTIGRAVITY' },
     };
 
+    const cacheKey = accessToken;
+    const now = Date.now();
+    const cached = projectContextCache.get(cacheKey);
+    if (cached && now - cached.timestamp < PROJECT_CONTEXT_TTL_MS) {
+      return { projectId: cached.projectId, subscriptionTier: cached.subscriptionTier };
+    }
+
     let projectId: string | undefined;
     let subscriptionTier: string | undefined;
     let lastError: any;
@@ -829,16 +846,19 @@ export class GoogleAPIService {
     }
 
     if (!projectId && !subscriptionTier) {
+      // Stale-cache fallback: prefer last-known-good over a hard failure on transient errors.
+      if (cached) {
+        return { projectId: cached.projectId, subscriptionTier: cached.subscriptionTier };
+      }
       throw (
         lastError ||
         new Error('Failed to fetch project context after multiple attempts.', { cause: lastError })
       );
     }
 
-    return {
-      projectId,
-      subscriptionTier,
-    };
+    const context: ProjectContext = { projectId, subscriptionTier };
+    projectContextCache.set(cacheKey, { ...context, timestamp: now });
+    return context;
   }
 
   public static async fetchProjectId(
@@ -855,32 +875,40 @@ export class GoogleAPIService {
   ): Promise<{ credits: number; expiryDate: string } | null> {
     try {
       const fetchOptions = this.getFetchOptions(proxyUrl);
-      const response = await fetch(URLS.FETCH_CREDITS, {
-        method: 'POST',
-        headers: buildInternalApiHeaders(accessToken),
-        body: JSON.stringify({}),
-        signal: createTimeoutSignal(REQUEST_TIMEOUT_MS),
-        ...fetchOptions,
-      });
+      const creditsCacheKey = accessToken;
 
-      if (response.ok) {
-        const data = (await response.json()) as Partial<{
-          credits: number | string;
-          remainingCredits: number | string;
-          expiryDate: string;
-          expirationDate: string;
-        }>;
+      // Skip the fetchCredits call for accounts known (this session) to 404 it.
+      if (!accountsWithoutCreditsEndpoint.has(creditsCacheKey)) {
+        const response = await fetch(URLS.FETCH_CREDITS, {
+          method: 'POST',
+          headers: buildInternalApiHeaders(accessToken),
+          body: JSON.stringify({}),
+          signal: createTimeoutSignal(REQUEST_TIMEOUT_MS),
+          ...fetchOptions,
+        });
 
-        return toAiCredits(data);
+        if (response.ok) {
+          const data = (await response.json()) as Partial<{
+            credits: number | string;
+            remainingCredits: number | string;
+            expiryDate: string;
+            expirationDate: string;
+          }>;
+
+          return toAiCredits(data);
+        }
+
+        if (response.status !== 404) {
+          return null;
+        }
+
+        // `fetchCredits` has started returning 404 for some accounts. Remember it so
+        // subsequent calls skip straight to the loadCodeAssist fallback below.
+        accountsWithoutCreditsEndpoint.add(creditsCacheKey);
+        logger.warn('[GoogleAPIService] fetchCredits returned 404, falling back to loadCodeAssist');
       }
 
-      if (response.status !== 404) {
-        return null;
-      }
-
-      // `fetchCredits` has started returning 404 for some accounts. Reuse the
-      // internal `loadCodeAssist` payload, which also exposes paid tier credits.
-      logger.warn('[GoogleAPIService] fetchCredits returned 404, falling back to loadCodeAssist');
+      // Reuse the internal `loadCodeAssist` payload, which also exposes paid tier credits.
       const discoveryVersion = resolveLocalInstalledVersion() ?? FALLBACK_VERSION;
       const fallbackResponse = await fetch(URLS.DAILY_LOAD_PROJECT, {
         method: 'POST',
@@ -914,96 +942,122 @@ export class GoogleAPIService {
     const { projectId, subscriptionTier } = await this.fetchProjectContext(accessToken, proxyUrl);
 
     const payload: Record<string, unknown> = projectId ? { project: projectId } : {};
-    let lastError: Error | null = null;
     const fetchOptions = this.getFetchOptions(proxyUrl);
+    const headers = buildInternalApiHeaders(accessToken);
 
-    for (let endpointIndex = 0; endpointIndex < QUOTA_API_ENDPOINTS.length; endpointIndex++) {
-      const endpoint = QUOTA_API_ENDPOINTS[endpointIndex];
-      const hasNextEndpoint = endpointIndex + 1 < QUOTA_API_ENDPOINTS.length;
+    const processResponse = (data: FetchModelsResponse): QuotaData => {
+      const result: QuotaData = {
+        models: {},
+        subscription_tier: subscriptionTier,
+        is_forbidden: false,
+      };
 
-      try {
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          headers: buildInternalApiHeaders(accessToken),
-          body: JSON.stringify(payload),
-          signal: createTimeoutSignal(REQUEST_TIMEOUT_MS),
-          ...fetchOptions,
-        });
+      for (const [modelName, modelInfoRaw] of Object.entries(data.models || {})) {
+        const modelQuota = toModelQuotaInfo(modelName, modelInfoRaw);
+        if (modelQuota) {
+          result.models[modelName] = modelQuota;
+        }
+      }
 
-        if (!response.ok) {
-          const text = await response.text();
+      const modelForwardingRules = toModelForwardingRules(data.deprecatedModelIds);
+      if (modelForwardingRules) {
+        result.model_forwarding_rules = modelForwardingRules;
+      }
+
+      return result;
+    };
+
+    // Happy-eyeballs: launch endpoints with a 500ms stagger and take the first success.
+    // In the common case endpoint #1 wins before the next is scheduled, so this issues
+    // exactly one request — no extra upstream load. Only a slow or failing primary causes
+    // the next host to race, cutting failover latency (vs the old sequential
+    // "fail → sleep 1s → next"). Auth (401/403) and other permanent 4xx abort the whole
+    // race, preserving main's error semantics.
+    return new Promise<QuotaData>((resolve, reject) => {
+      let settled = false;
+      let pending = 0;
+      let launched = 0;
+      const errors: Error[] = [];
+      const timers: NodeJS.Timeout[] = [];
+
+      const settle = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        timers.forEach(clearTimeout);
+        fn();
+      };
+
+      const tryEndpoint = async (endpointIndex: number) => {
+        if (settled) return;
+        pending++;
+        const endpoint = QUOTA_API_ENDPOINTS[endpointIndex];
+        try {
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(payload),
+            signal: createTimeoutSignal(REQUEST_TIMEOUT_MS),
+            ...fetchOptions,
+          });
+
+          if (settled) return;
+
+          if (response.ok) {
+            const data = (await response.json()) as FetchModelsResponse;
+            if (endpointIndex > 0) {
+              logger.info(
+                `[GoogleAPIService] Quota API fallback succeeded at endpoint #${endpointIndex + 1}`,
+              );
+            }
+            settle(() => resolve(processResponse(data)));
+            return;
+          }
+
           const status = response.status;
+          const text = await response.text();
 
+          // Terminal: auth + non-429 4xx won't be fixed by racing another host.
           if (status === 403) {
-            throw new Error('FORBIDDEN');
+            settle(() => reject(new Error('FORBIDDEN')));
+            return;
           }
           if (status === 401) {
-            throw new Error('UNAUTHORIZED');
+            settle(() => reject(new Error('UNAUTHORIZED')));
+            return;
           }
-
           const errorMsg = `HTTP ${status} - ${text}`;
-          if (hasNextEndpoint && (status === 429 || status >= 500)) {
-            logger.warn(
-              `[GoogleAPIService] Quota API ${endpoint} returned ${status}, falling back to next endpoint`,
-            );
-            lastError = new Error(errorMsg);
-
-            await sleep(1000);
-            continue;
+          if (status >= 400 && status < 500 && status !== 429) {
+            settle(() => reject(new Error(errorMsg)));
+            return;
           }
 
-          throw new Error(errorMsg);
-        }
-
-        const data = (await response.json()) as FetchModelsResponse;
-        const result: QuotaData = {
-          models: {},
-          subscription_tier: subscriptionTier,
-          is_forbidden: false,
-        };
-
-        for (const [modelName, modelInfoRaw] of Object.entries(data.models || {})) {
-          const modelQuota = toModelQuotaInfo(modelName, modelInfoRaw);
-          if (modelQuota) {
-            result.models[modelName] = modelQuota;
-          }
-        }
-
-        const modelForwardingRules = toModelForwardingRules(data.deprecatedModelIds);
-        if (modelForwardingRules) {
-          result.model_forwarding_rules = modelForwardingRules;
-        }
-
-        if (endpointIndex > 0) {
-          logger.info(
-            `[GoogleAPIService] Quota API fallback succeeded at endpoint #${endpointIndex + 1}`,
-          );
-        }
-
-        return result;
-      } catch (error: unknown) {
-        const errorMsg = error instanceof Error ? error.message : String(error);
-        lastError = error instanceof Error ? error : new Error(String(error));
-        const isPermanentHttp4xx =
-          /^HTTP 4\d{2}\b/.test(errorMsg) && !errorMsg.startsWith('HTTP 429');
-
-        // Abort retries for auth errors
-        if (errorMsg === 'FORBIDDEN' || errorMsg === 'UNAUTHORIZED') {
-          throw error;
-        }
-
-        if (hasNextEndpoint && !isPermanentHttp4xx) {
+          // Retryable (429 / 5xx): record and let another endpoint win.
           logger.warn(
-            `[GoogleAPIService] Quota API request failed at ${endpoint}: ${errorMsg}. Falling back to next endpoint`,
+            `[GoogleAPIService] Quota API ${endpoint} returned ${status}, racing remaining endpoints`,
           );
-          await sleep(1000);
-          continue;
+          errors.push(new Error(errorMsg));
+        } catch (error: unknown) {
+          if (settled) return;
+          errors.push(error instanceof Error ? error : new Error(String(error)));
+        } finally {
+          pending--;
+          if (!settled && pending === 0 && launched >= QUOTA_API_ENDPOINTS.length) {
+            const last = errors[errors.length - 1];
+            settle(() => reject(last || new Error('Quota check failed')));
+          }
         }
+      };
 
-        throw lastError;
-      }
-    }
+      const schedule = (endpointIndex: number) => {
+        if (settled || endpointIndex >= QUOTA_API_ENDPOINTS.length) return;
+        launched = endpointIndex + 1;
+        void tryEndpoint(endpointIndex);
+        if (endpointIndex + 1 < QUOTA_API_ENDPOINTS.length) {
+          timers.push(setTimeout(() => schedule(endpointIndex + 1), 500));
+        }
+      };
 
-    throw lastError || new Error('Quota check failed', { cause: lastError });
+      schedule(0);
+    });
   }
 }
