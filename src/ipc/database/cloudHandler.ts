@@ -528,89 +528,130 @@ export class CloudAccountRepo {
       );
       activeRows.forEach((r) => logger.info(`[DEBUG] Active Account: ${r.email} (${r.id})`));
 
+      // Decrypt/migrate every row concurrently — these are independent crypto ops, so
+      // overlap them instead of awaiting one row at a time. Promise.all preserves row
+      // order (lastUsed desc); stats aggregation + pushes stay sequential afterward so
+      // counters remain deterministic and identical to the serial path.
+      const settledRows = await Promise.all(
+        rows.map(async (normalizedRow) => {
+          try {
+            let tokenResult: DecryptFieldResult;
+            try {
+              tokenResult = await decryptAndMigrateField(
+                orm,
+                normalizedRow.id,
+                'tokenJson',
+                normalizedRow.tokenJson,
+              );
+            } catch (error) {
+              logger.error(`Failed to decrypt token for account ${normalizedRow.id}`, error);
+              return { status: 'token-failed' as const };
+            }
+
+            let quotaResult: DecryptFieldResult;
+            let quotaFailed = false;
+            try {
+              quotaResult = await decryptAndMigrateField(
+                orm,
+                normalizedRow.id,
+                'quotaJson',
+                normalizedRow.quotaJson,
+              );
+            } catch (error) {
+              logger.error(`Failed to decrypt quota for account ${normalizedRow.id}`, error);
+              quotaResult = { value: null, migrated: false }; // Quota is optional, proceed
+              quotaFailed = true;
+            }
+
+            if (!tokenResult.value) {
+              logger.warn(`Missing token data for account ${normalizedRow.id}`);
+              return { status: 'no-token' as const, quotaFailed };
+            }
+
+            return {
+              status: 'ok' as const,
+              normalizedRow,
+              tokenResult,
+              quotaResult,
+              quotaFailed,
+            };
+          } catch (rowError) {
+            logger.error(
+              `Unexpected error processing row for account ${normalizedRow.id}`,
+              rowError,
+            );
+            return { status: 'row-error' as const };
+          }
+        }),
+      );
+
       const cloudAccounts: CloudAccount[] = [];
-      for (const normalizedRow of rows) {
-        try {
-          let tokenResult: DecryptFieldResult;
-          try {
-            tokenResult = await decryptAndMigrateField(
-              orm,
-              normalizedRow.id,
-              'tokenJson',
-              normalizedRow.tokenJson,
-            );
-          } catch (error) {
-            migrationStats.failedFields += 1;
-            logger.error(`Failed to decrypt token for account ${normalizedRow.id}`, error);
-            continue; // Skip corrupted account
-          }
-
-          let quotaResult: DecryptFieldResult;
-          try {
-            quotaResult = await decryptAndMigrateField(
-              orm,
-              normalizedRow.id,
-              'quotaJson',
-              normalizedRow.quotaJson,
-            );
-          } catch (error) {
-            migrationStats.failedFields += 1;
-            logger.error(`Failed to decrypt quota for account ${normalizedRow.id}`, error);
-            quotaResult = { value: null, migrated: false }; // Quota is optional, proceed
-          }
-
-          if (!tokenResult.value) {
-            logger.warn(`Missing token data for account ${normalizedRow.id}`);
-            continue;
-          }
-
-          if (tokenResult.value) {
-            migrationStats.totalFields += 1;
-          }
-          if (tokenResult.usedFallback) {
-            migrationStats.fallbackUsedFields += 1;
-          }
-          if (tokenResult.migrated) {
-            migrationStats.migratedFields += 1;
-            if (tokenResult.usedFallback) {
-              migrationStats.migratedBySource[tokenResult.usedFallback] += 1;
-            }
-          }
-
-          if (quotaResult.value) {
-            migrationStats.totalFields += 1;
-          }
-          if (quotaResult.usedFallback) {
-            migrationStats.fallbackUsedFields += 1;
-          }
-          if (quotaResult.migrated) {
-            migrationStats.migratedFields += 1;
-            if (quotaResult.usedFallback) {
-              migrationStats.migratedBySource[quotaResult.usedFallback] += 1;
-            }
-          }
-
-          cloudAccounts.push({
-            id: normalizedRow.id,
-            provider: normalizedRow.provider as CloudAccount['provider'],
-            email: normalizedRow.email,
-            name: normalizedRow.name ?? undefined,
-            avatar_url: normalizedRow.avatarUrl ?? undefined,
-            token: JSON.parse(tokenResult.value),
-            quota: quotaResult.value ? JSON.parse(quotaResult.value) : undefined,
-            device_profile: parseDeviceProfileColumn(normalizedRow.deviceProfileJson),
-            device_history: parseDeviceHistoryColumn(normalizedRow.deviceHistoryJson),
-            created_at: normalizedRow.createdAt,
-            last_used: normalizedRow.lastUsed,
-            status: (normalizedRow.status as CloudAccount['status']) ?? undefined,
-            status_reason: normalizedRow.statusReason ?? undefined,
-            is_active: Boolean(normalizedRow.isActive),
-            proxy_url: normalizedRow.proxyUrl ?? undefined,
-          });
-        } catch (rowError) {
-          logger.error(`Unexpected error processing row for account ${normalizedRow.id}`, rowError);
+      for (const settled of settledRows) {
+        if (settled.status === 'token-failed') {
+          migrationStats.failedFields += 1;
+          continue; // Skip corrupted account
+        }
+        if (settled.status === 'row-error') {
           continue;
         }
+        if (settled.status === 'no-token') {
+          if (settled.quotaFailed) {
+            migrationStats.failedFields += 1;
+          }
+          continue;
+        }
+
+        const { normalizedRow, tokenResult, quotaResult, quotaFailed } = settled;
+        if (!tokenResult.value) {
+          continue; // already guaranteed non-null in the map; restores type narrowing
+        }
+        if (quotaFailed) {
+          migrationStats.failedFields += 1;
+        }
+
+        if (tokenResult.value) {
+          migrationStats.totalFields += 1;
+        }
+        if (tokenResult.usedFallback) {
+          migrationStats.fallbackUsedFields += 1;
+        }
+        if (tokenResult.migrated) {
+          migrationStats.migratedFields += 1;
+          if (tokenResult.usedFallback) {
+            migrationStats.migratedBySource[tokenResult.usedFallback] += 1;
+          }
+        }
+
+        if (quotaResult.value) {
+          migrationStats.totalFields += 1;
+        }
+        if (quotaResult.usedFallback) {
+          migrationStats.fallbackUsedFields += 1;
+        }
+        if (quotaResult.migrated) {
+          migrationStats.migratedFields += 1;
+          if (quotaResult.usedFallback) {
+            migrationStats.migratedBySource[quotaResult.usedFallback] += 1;
+          }
+        }
+
+        cloudAccounts.push({
+          id: normalizedRow.id,
+          provider: normalizedRow.provider as CloudAccount['provider'],
+          email: normalizedRow.email,
+          name: normalizedRow.name ?? undefined,
+          avatar_url: normalizedRow.avatarUrl ?? undefined,
+          token: JSON.parse(tokenResult.value),
+          quota: quotaResult.value ? JSON.parse(quotaResult.value) : undefined,
+          device_profile: parseDeviceProfileColumn(normalizedRow.deviceProfileJson),
+          device_history: parseDeviceHistoryColumn(normalizedRow.deviceHistoryJson),
+          created_at: normalizedRow.createdAt,
+          last_used: normalizedRow.lastUsed,
+          status: (normalizedRow.status as CloudAccount['status']) ?? undefined,
+          status_reason: normalizedRow.statusReason ?? undefined,
+          is_active: Boolean(normalizedRow.isActive),
+          proxy_url: normalizedRow.proxyUrl ?? undefined,
+        });
       }
 
       return cloudAccounts;
