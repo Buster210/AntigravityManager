@@ -244,6 +244,16 @@ devShells.default = pkgs.mkShell {
 
 ### Build from Source
 
+> [!IMPORTANT]
+> **Personal fork note — always build with Node 22.17.1 (the `.nvmrc` pin).**
+> On Node 24 (and likely other newer majors), `npm run make`/`package` **silently exits 0 right after "Finalizing package"** and produces **no `.app`, no dmg, no zip, no `out/`** — Electron's template-zip extraction in `electron-packager` hangs (unsettled promise) and Node drains the event loop before makers run.
+> Run builds under the pinned Node:
+> ```bash
+> mise exec node@22.17.1 -- npm run make     # one-off
+> # or, to make it permanent in this dir:
+> mise use node@22.17.1
+> ```
+
 #### Prerequisites
 
 - Node.js v18 or higher
